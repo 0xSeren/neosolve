@@ -39,9 +39,9 @@ pkgs.stdenv.mkDerivation {
     pcre
     pcre2
     util-linuxMinimal
-    xorg.libpthreadstubs
-    xorg.libXdmcp
-    xorg.libXtst
+    libpthread-stubs
+    libxdmcp
+    libxtst
     libsysprof-capture
     zlib
   ];
@@ -86,5 +86,6 @@ pkgs.stdenv.mkDerivation {
     license = licenses.gpl3Plus;
     platforms = platforms.linux;
     homepage = "https://solvespace.com";
+    mainProgram = "solvespace";
   };
 }
