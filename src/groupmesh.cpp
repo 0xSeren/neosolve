@@ -607,8 +607,18 @@ void Group::GenerateShellAndMesh() {
             gp_Vec occDir = OccUtil::ToOccVec(extDir);
 
             try {
+                // MakePrism sweeps from wherever the profile sits and takes no
+                // starting point, so move the profile to tbot first.
+                TopoDS_Shape profile = fb.GetFaces();
+                if(!tbot.Equals(Vector::From(0, 0, 0))) {
+                    gp_Trsf toStart;
+                    toStart.SetTranslation(OccUtil::ToOccVec(tbot));
+                    profile = BRepBuilderAPI_Transform(profile, toStart,
+                                                       Standard_True).Shape();
+                }
+
                 // Create the prism (extrusion)
-                BRepPrimAPI_MakePrism prism(fb.GetFaces(), occDir);
+                BRepPrimAPI_MakePrism prism(profile, occDir);
                 if(prism.IsDone()) {
                     TopoDS_Shape result = prism.Shape();
 
@@ -770,7 +780,18 @@ void Group::GenerateShellAndMesh() {
 
             try {
                 double totalAngle = anglef - angles;
-                BRepPrimAPI_MakeRevol revol(fb.GetFaces(), occAxis, totalAngle);
+
+                // MakeRevol only sweeps forward from where the profile sits and
+                // takes no starting angle, so turn the profile back to angles.
+                TopoDS_Shape profile = fb.GetFaces();
+                if(angles != 0.0) {
+                    gp_Trsf toStart;
+                    toStart.SetRotation(occAxis, angles);
+                    profile = BRepBuilderAPI_Transform(profile, toStart,
+                                                       Standard_True).Shape();
+                }
+
+                BRepPrimAPI_MakeRevol revol(profile, occAxis, totalAngle);
                 if(revol.IsDone()) {
                     if(thisSolidModel->shape.IsNull()) {
                         thisSolidModel->shape = revol.Shape();
