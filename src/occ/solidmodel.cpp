@@ -12,6 +12,7 @@
 
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <IMeshTools_Parameters.hxx>
+#include <IMeshData_Status.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
@@ -20,6 +21,7 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <Poly_Triangulation.hxx>
+#include <TopLoc_Location.hxx>
 #include <Poly.hxx>
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
@@ -348,6 +350,29 @@ static void ProcessShapeWithFaces(const TopoDS_Shape &shape, SMesh &mesh, RgbaCo
     }
 }
 
+namespace {
+
+// Trace a face's boundary into SS.nakedEdges, which the graphics window draws
+// in the error style. The native kernel marks geometry it could not handle the
+// same way.
+void MarkFaceBoundary(const TopoDS_Face &face) {
+    for(TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+        try {
+            BRepAdaptor_Curve curve(TopoDS::Edge(ex.Current()));
+            GCPnts_TangentialDeflection pts(curve, M_PI / 16.0, 1e3);
+            for(int i = 2; i <= pts.NbPoints(); i++) {
+                gp_Pnt a = pts.Value(i - 1), b = pts.Value(i);
+                SS.nakedEdges.AddEdge(Vector::From(a.X(), a.Y(), a.Z()),
+                                      Vector::From(b.X(), b.Y(), b.Z()));
+            }
+        } catch(const Standard_Failure &) {
+            // Skip edges that can't be discretized
+        }
+    }
+}
+
+} // namespace
+
 void SolidModelOcc::Triangulate(double chordTol) {
     if(shapeAcc.IsNull()) {
         displayMesh.Clear();
@@ -390,6 +415,23 @@ void SolidModelOcc::Triangulate(double chordTol) {
         if(!meshGen.IsDone()) {
             meshCacheValid = false;
             return;
+        }
+
+        // IsDone() is still true when the mesher gave up on a face, so the
+        // status flags are the only way to hear about it.
+        if(meshGen.GetStatusFlags() & IMeshData_Failure) {
+            int missing = 0, total = 0;
+            for(TopExp_Explorer ex(shapeAcc, TopAbs_FACE); ex.More(); ex.Next()) {
+                TopLoc_Location loc;
+                const TopoDS_Face &face = TopoDS::Face(ex.Current());
+                total++;
+                if(!BRep_Tool::Triangulation(face, loc).IsNull()) continue;
+                missing++;
+                if(!SS.exportMode) MarkFaceBoundary(face);
+            }
+            dbp("OCC could not mesh %d of %d faces at a chord tolerance of %g mm "
+                "(status 0x%x); the mesh is incomplete.",
+                missing, total, chordTol, (unsigned)meshGen.GetStatusFlags());
         }
 
         // Use a default gray color - actual color will be set by Group
