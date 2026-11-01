@@ -16,6 +16,7 @@ endif()
 set(testsuite_SOURCES
     harness.cpp
     analysis/contour_area/test.cpp
+    core/curvature/test.cpp
     core/expr/test.cpp
     core/faceorientation/test.cpp
     core/locale/test.cpp
