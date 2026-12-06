@@ -82,6 +82,13 @@ option(FORCE_VENDORED_Eigen3
     "Whether we should use our bundled Eigen even in the presence of a system copy"
     OFF)
 
+# The test suite links solvespace-headless, which is currently built with the
+# command-line interface. Keep GUI-only and library-only configurations usable.
+if(ENABLE_TESTS AND NOT ENABLE_CLI)
+    message(STATUS "Tests require ENABLE_CLI; disabling the test suite for this build")
+    set(ENABLE_TESTS OFF)
+endif()
+
 set(OPENGL 3 CACHE STRING "OpenGL version to use (one of: 1 3)")
 
 set(EXECUTABLE_OUTPUT_PATH ${CMAKE_BINARY_DIR}/bin)
