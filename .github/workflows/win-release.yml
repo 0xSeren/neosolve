@@ -59,8 +59,8 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             build/bin/RelWithDebInfo/neosolve-windows-x64.zip \
             --title "neosolve daily build, ${GITHUB_REF_NAME}" \
-            --notes "Windows build of the \`daily-bugfix\` branch. Unzip anywhere and run \`solvespace.exe\`; the OpenCASCADE DLLs are in the zip.
+            --notes "Windows build of neosolve at \`${GITHUB_REF_NAME}\`. Unzip anywhere and run \`solvespace.exe\`; the OpenCASCADE DLLs are in the zip. On Arch Linux, install \`neosolve-daily-git\` from the AUR.
 
-          What is fixed and what still is not: \`CHANGELOG-daily-bugfix.md\` on the branch, and in particular its **Known limits** section. Please read that before relying on it for anything.
+          What is fixed and what still is not: \`CHANGELOG-daily-bugfix.md\`, and in particular its **Known limits** section. Please read that before relying on it for anything.
 
-          This is not an official neosolve release. It is the branch I run for my own work, and I am glad to hear what breaks: open an issue here and attach the \`.slvs\` if you can."
+          If something breaks, open an issue here and attach the \`.slvs\` if you can."
