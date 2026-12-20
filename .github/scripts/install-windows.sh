@@ -19,8 +19,8 @@ else
     curl -L -o 3rdparty-x64.zip "$OCC_3RDPARTY_URL"
 
     echo "Extracting OpenCASCADE..."
-    unzip -q -o opencascade-x64.zip
-    unzip -q -o 3rdparty-x64.zip
+    7z x -y -bd opencascade-x64.zip >/dev/null
+    7z x -y -bd 3rdparty-x64.zip >/dev/null
     rm -f opencascade-x64.zip 3rdparty-x64.zip
 fi
 
