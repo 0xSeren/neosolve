@@ -2,7 +2,7 @@
 #define SOLVESPACE_CONFIG_H
 
 #define PACKAGE_VERSION "@PROJECT_VERSION@~@solvespace_GIT_HASH@"
-#define GIT_HASH_URL "https://github.com/dodox1/neosolve/commit/@solvespace_GIT_HASH@"
+#define GIT_HASH_URL "https://github.com/0xSeren/neosolve/commit/@solvespace_GIT_HASH@"
 
 /* Non-OS X *nix only */
 #define UNIX_DATADIR "@CMAKE_INSTALL_PREFIX@/@CMAKE_INSTALL_DATAROOTDIR@/neosolve"

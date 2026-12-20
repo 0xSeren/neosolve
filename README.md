@@ -2,11 +2,11 @@
 
 <img src="res/freedesktop/solvespace-scalable.svg" width="70" height="70" alt="neosolve Logo" align="left">
 
-[![Build Status](https://github.com/dodox1/neosolve/actions/workflows/test.yml/badge.svg?branch=daily-bugfix)](https://github.com/dodox1/neosolve/actions)
+[![Build Status](https://github.com/0xSeren/neosolve/actions/workflows/test.yml/badge.svg?branch=daily-bugfix)](https://github.com/0xSeren/neosolve/actions)
 
 **neosolve** is an enhanced fork of [SolveSpace](https://solvespace.com), the parametric 2D/3D CAD tool. It integrates OpenCASCADE for modern solid modeling operations while preserving SolveSpace's lightweight, constraint-based workflow.
 
-neosolve was started by [0xSeren](https://github.com/0xSeren/neosolve). This repository carries its `daily-bugfix` branch, with further fixes and features; see `CHANGELOG-daily-bugfix.md`.
+neosolve was started by [0xSeren](https://github.com/0xSeren). `master` is the stable branch; development and testing happen on `daily-bugfix`, see `CHANGELOG-daily-bugfix.md`.
 
 ## Why neosolve?
 
@@ -66,14 +66,14 @@ We encourage users who prefer a dependency-free experience to use upstream Solve
 
 ### Pre-built Packages
 
-Windows builds of the `daily-bugfix` branch are in [GitHub Releases](https://github.com/dodox1/neosolve/releases): extract the zip and run `solvespace.exe`. On Arch Linux, install `neosolve-daily-git` from the AUR. For other systems, build from source as below.
+Windows builds are in [GitHub Releases](https://github.com/0xSeren/neosolve/releases): extract the zip and run `solvespace.exe`. On Arch Linux, install `neosolve-daily-git` from the AUR. For other systems, build from source as below.
 
 ### Building from Source
 
 Clone the repository with submodules:
 
 ```sh
-git clone -b daily-bugfix https://github.com/dodox1/neosolve
+git clone https://github.com/0xSeren/neosolve
 cd neosolve
 git submodule update --init
 ```
@@ -169,7 +169,7 @@ The application is built as `build/bin/SolveSpace.app`.
 3. Clone and build:
 
 ```bat
-git clone -b daily-bugfix https://github.com/dodox1/neosolve
+git clone https://github.com/0xSeren/neosolve
 cd neosolve
 git submodule update --init
 mkdir build
@@ -197,7 +197,7 @@ For documentation on SolveSpace's core features, see the [SolveSpace reference m
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for code style and contribution guidelines.
 
-Bug reports and feature requests are welcome on the [GitHub issue tracker](https://github.com/dodox1/neosolve/issues).
+Bug reports and feature requests are welcome on the [GitHub issue tracker](https://github.com/0xSeren/neosolve/issues).
 
 ## License
 

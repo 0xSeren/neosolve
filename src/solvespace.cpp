@@ -1114,7 +1114,6 @@ void SolveSpaceUI::MenuHelp(Command id) {
 "This is neosolve version %s (%s), a fork of SolveSpace.\n"
 "\n"
 "neosolve was started by 0xSeren, https://github.com/0xSeren/neosolve\n"
-"This build comes from https://github.com/dodox1/neosolve\n"
 "SolveSpace itself is at http://solvespace.com/\n"
 "\n"
 "neosolve is free software: you are free to modify\n"
