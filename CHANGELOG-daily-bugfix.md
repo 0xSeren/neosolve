@@ -27,13 +27,6 @@ the same edges after you edit an earlier sketch, see `Known limits`.
 Unreleased
 ----------
 
-* Based on SolveSpace 3.3. The upstream fixes that used to be picked one by one
-  are merged now. Later upstream changes come in by merge where they can, and
-  are picked where a merge would drag in work that is not ready. New from
-  3.3: every face of a `.ttc` font collection is listed and can be used. A face
-  other than the first is saved as `name.ttc#1`, which older SolveSpace and
-  neosolve do not find, and they draw an X in place of the text.
-* The window title says neosolve, not SolveSpace.
 * Boolean and NURBS fixes from SolveSpace after 3.3, picked rather than merged:
   the sketch refactor that came with them conflicts with the OpenCASCADE code
   and waits for the next release. Surfaces that meet tangent, trim curves on
@@ -48,6 +41,23 @@ Unreleased
   with the tessellation an OpenCASCADE group saves for linking, and four
   reference images had been captured without labels and edges that are drawn
   now. The one left is a real bug, see `Known limits`.
+
+[daily-2026-12-20](https://github.com/0xSeren/neosolve/releases/tag/daily-2026-12-20)
+-------------------------------------------------------------------------------------
+
+The first release from this repository. It also holds what was released on
+dodox1/neosolve as
+[daily-2026-10-02](https://github.com/dodox1/neosolve/releases/tag/daily-2026-10-02),
+[daily-2026-10-11](https://github.com/dodox1/neosolve/releases/tag/daily-2026-10-11) and
+[daily-2026-11-22](https://github.com/dodox1/neosolve/releases/tag/daily-2026-11-22).
+
+* Based on SolveSpace 3.3. The upstream fixes that used to be picked one by one
+  are merged now. Later upstream changes come in by merge where they can, and
+  are picked where a merge would drag in work that is not ready. New from
+  3.3: every face of a `.ttc` font collection is listed and can be used. A face
+  other than the first is saved as `name.ttc#1`, which older SolveSpace and
+  neosolve do not find, and they draw an X in place of the text.
+* The window title says neosolve, not SolveSpace.
 
 * A circular edge can be picked for a fillet or a chamfer. Clicking one used to
   report that the selection held no edge, because matching recognised straight
@@ -93,8 +103,8 @@ Unreleased
 * Sketch in New Workplane on a selected face puts the plane on the face from
   any group.
 
-daily-2026-09-30
-----------------
+[daily-2026-09-30](https://github.com/dodox1/neosolve/releases/tag/daily-2026-09-30)
+------------------------------------------------------------------------------------
 
 ### Solid modelling
 
