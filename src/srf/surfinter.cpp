@@ -11,8 +11,52 @@ namespace SolveSpace {
 
 extern int FLAG;
 
+//-----------------------------------------------------------------------------
+// The index of the point of sc's pwl at p, a point on the curve. If there is
+// none there, one is inserted in the segment p falls on, as a vertex so that
+// cleanup leaves it.
+//-----------------------------------------------------------------------------
+static int PwlIndexAt(SCurve *sc, Vector p) {
+    for(int i = 0; i < sc->pts.n; i++) {
+        if(sc->pts[i].p.Equals(p)) return i;
+    }
+    int best = -1;
+    double bestDist = VERY_POSITIVE;
+    for(int i = 0; i + 1 < sc->pts.n; i++) {
+        Vector a = sc->pts[i].p, d = sc->pts[i + 1].p.Minus(a);
+        double t = (p.Minus(a)).DivProjected(d);
+        if(t < 0 || t > 1) continue;
+        double dist = p.DistanceToLine(a, d);
+        if(dist < bestDist) {
+            best = i;
+            bestDist = dist;
+        }
+    }
+    if(best < 0) return -1;
+
+    List<SCurvePt> pts = {};
+    for(int i = 0; i < sc->pts.n; i++) {
+        pts.Add(&(sc->pts[i]));
+        if(i == best) {
+            SCurvePt np = {};
+            np.p      = p;
+            np.vertex = true;
+            pts.Add(&np);
+        }
+    }
+    sc->pts.Clear();
+    sc->pts = pts;
+    return best + 1;
+}
+
+//-----------------------------------------------------------------------------
+// Add the exact curve sb as the intersection of this surface and srfB. If
+// sb is a piece of the curve onCurve in into, it follows that curve's pwl,
+// with the piece's ends added to it, so that the two have the same points.
+//-----------------------------------------------------------------------------
 void SSurface::AddExactIntersectionCurve(SBezier *sb, SSurface *srfB,
-                                         SShell *agnstA, SShell *agnstB, SShell *into)
+                                         SShell *agnstA, SShell *agnstB, SShell *into,
+                                         hSCurve onCurve)
 {
     SCurve sc = {};
     // Important to keep the order of (surfA, surfB) consistent; when we later
@@ -51,6 +95,26 @@ void SSurface::AddExactIntersectionCurve(SBezier *sb, SSurface *srfB,
             SCurvePt *v;
             for(v = existing->pts.First(); v; v = existing->pts.NextAfter(v)) {
                 sc.pts.Add(v);
+            }
+        } else if(onCurve.v != 0) {
+            SCurve *on = into->curve.FindByIdNoOops(onCurve);
+            int i0 = -1, i1 = -1;
+            if(on) {
+                i0 = PwlIndexAt(on, sb->Start());
+                i1 = PwlIndexAt(on, sb->Finish());
+                // Inserting the second end can move the first one along.
+                if(i0 >= 0) i0 = PwlIndexAt(on, sb->Start());
+            }
+            if(i0 >= 0 && i1 >= 0 && i0 != i1) {
+                existing = on;
+                backwards = (i1 < i0);
+                // The shared points are vertices on both curves, so that
+                // cleanup (RemoveShortSegments()), which judges each curve
+                // by its own surfaces, can't remove one but not the other.
+                for(int i = std::min(i0, i1); i <= std::max(i0, i1); i++) {
+                    on->pts[i].vertex = true;
+                    sc.pts.Add(&(on->pts[i]));
+                }
             }
         }
     }// end omp critical
@@ -117,6 +181,276 @@ void SSurface::AddExactIntersectionCurve(SBezier *sb, SSurface *srfB,
     }
 }
 
+//-----------------------------------------------------------------------------
+// Does a vertex of one of our trim edges lie on srf, within its trim region,
+// with the trim curve crossing srf there (not tangent to it)? The curve's
+// direction comes from its exact form if it has one, since a pwl chord's
+// direction can differ from the curve's by a few degrees; dir, the direction
+// of the pwl edge, is used otherwise.
+//-----------------------------------------------------------------------------
+static bool EdgeVertexOnSurface(SSurface *srf, Vector p, SCurve *sc, Vector dir) {
+    Point2d puv;
+    srf->ClosestPointTo(p, &puv, /*mustConverge=*/false);
+    if(!(srf->PointAt(puv)).Equals(p)) return false;
+
+    if(!srf->bsp) return false;
+    Point2d dummy = { 0, 0 };
+    if(srf->bsp->ClassifyPoint(puv, dummy, srf) == SBspUv::Class::OUTSIDE) {
+        return false;
+    }
+
+    if(sc->isExact) {
+        double t;
+        sc->exact.ClosestPointTo(p, &t, /*mustConverge=*/false);
+        dir = sc->exact.TangentAt(t);
+    }
+    Vector n = srf->NormalAt(puv);
+    if(fabs((n.WithMagnitude(1)).Dot(dir.WithMagnitude(1))) < 1e-3) {
+        // The trim curve is tangent to srf here. The direction in which we
+        // would march from this point comes from this edge, and means
+        // nothing for a tangent edge; if the surfaces do cross here, an edge
+        // that crosses srf will find the point.
+        return false;
+    }
+    return true;
+}
+
+//-----------------------------------------------------------------------------
+// Where two surfaces are tangent, their normals are parallel, so the direction
+// of the curve where they intersect (the cross product of the normals) isn't
+// defined there; but their curvatures tell which way, if any, curves leave.
+// Writing each surface as a height above the common tangent plane, to second
+// order h = x^T*H*x/2 for its second fundamental form H, the surfaces meet
+// where x^T*(Ha - Hb)*x = 0. If Ha - Hb is indefinite, that's two lines
+// through the point, so up to four directions to march in; if it's definite,
+// the surfaces only touch there, and no curve leaves at all. Otherwise this
+// order doesn't settle it.
+//
+// Returns -1 if the surfaces aren't tangent at p or the curvatures don't
+// settle it, and otherwise the number of directions, put in rays, in which a
+// curve leaves p into the trim regions of both surfaces. The other points in
+// spl, where curves may end, say how close to p we must look.
+//-----------------------------------------------------------------------------
+static int TangentRays(SSurface *srfA, SSurface *srfB, Vector p, Vector *rays,
+                       const SPointList *spl) {
+    Point2d pa, pb;
+    srfA->ClosestPointTo(p, &pa, /*mustConverge=*/false);
+    srfB->ClosestPointTo(p, &pb, /*mustConverge=*/false);
+    Vector na = srfA->NormalAt(pa).WithMagnitude(1),
+           nb = srfB->NormalAt(pb).WithMagnitude(1);
+    if((na.Cross(nb)).Magnitude() >= LENGTH_EPS) return -1;
+
+    // Both forms in one basis of the common tangent plane, as heights along na.
+    Vector e1 = na.Normal(0).WithMagnitude(1),
+           e2 = na.Cross(e1);
+    double a11, a12, a22, b11, b12, b22;
+    srfA->CurvatureFormAt(pa.x, pa.y, e1, e2, &a11, &a12, &a22);
+    srfB->CurvatureFormAt(pb.x, pb.y, e1, e2, &b11, &b12, &b22);
+    if(na.Dot(nb) < 0) {
+        b11 = -b11;
+        b12 = -b12;
+        b22 = -b22;
+    }
+    double d11 = a11 - b11, d12 = a12 - b12, d22 = a22 - b22;
+
+    // The eigenvalues of [d11 d12; d12 d22], l1 >= l2.
+    double mean = (d11 + d22)/2,
+           rad  = sqrt((d11 - d22)*(d11 - d22)/4 + d12*d12);
+    double l1 = mean + rad, l2 = mean - rad;
+    double big = max(fabs(l1), fabs(l2)),
+           small = min(fabs(l1), fabs(l2));
+    // Zero, or nearly singular: this order doesn't settle it.
+    if(big < LENGTH_EPS || small < LENGTH_EPS*big) return -1;
+    // Definite: the surfaces only touch here.
+    if(l2 > 0 || l1 < 0) return 0;
+
+    // Indefinite, l1 > 0 > l2. The eigenvector for l1 is (d12, l1 - d11) or
+    // (l1 - d22, d12); take the longer, for accuracy. The other eigenvector
+    // is perpendicular to it.
+    double v1x = d12, v1y = l1 - d11;
+    if(v1x*v1x + v1y*v1y < (l1 - d22)*(l1 - d22) + d12*d12) {
+        v1x = l1 - d22;
+        v1y = d12;
+    }
+    Vector v1 = (e1.ScaledBy(v1x).Plus(e2.ScaledBy(v1y))).WithMagnitude(1),
+           v2 = na.Cross(v1);
+
+    // In that basis the form is l1*x*x + l2*y*y, zero where
+    // x : y = sqrt(-l2) : +/-sqrt(l1).
+    Vector lines[2] = {
+        v1.ScaledBy(sqrt(-l2)).Plus (v2.ScaledBy(sqrt(l1))).WithMagnitude(1),
+        v1.ScaledBy(sqrt(-l2)).Minus(v2.ScaledBy(sqrt(l1))).WithMagnitude(1),
+    };
+
+    // Keep the directions that go into both trimmed surfaces; test a little
+    // way along each. Near a point of tangency the surfaces stay within
+    // LENGTH_EPS of each other for a while, so the trims there can be much
+    // closer together than the chord tolerance; e.g. a curve can leave p and
+    // end on a trim 0.01 mm away. So look closer than the nearest place a
+    // curve may end, as well as within the chord tolerance.
+    int n = 0;
+    double dist = SS.ChordTolMm();
+    for(const SPoint &sp : spl->l) {
+        double d = (sp.p.Minus(p)).Magnitude();
+        if(d > LENGTH_EPS) dist = min(dist, d/4);
+    }
+    for(int i = 0; i < 4; i++) {
+        Vector ray = (i < 2) ? lines[i] : lines[i - 2].ScaledBy(-1);
+        Vector q = p.Plus(ray.ScaledBy(dist));
+        bool inside = true;
+        for(int j = 0; j < 2; j++) {
+            SSurface *srf = (j == 0) ? srfA : srfB;
+            if(!srf->bsp) {
+                inside = false;
+                break;
+            }
+            Point2d puv;
+            srf->ClosestPointTo(q, &puv, /*mustConverge=*/false);
+            Point2d dummy = { 0, 0 };
+            if(srf->bsp->ClassifyPoint(puv, dummy, srf) != SBspUv::Class::INSIDE) {
+                inside = false;
+                break;
+            }
+        }
+        if(inside) rays[n++] = ray;
+    }
+    return n;
+}
+
+//-----------------------------------------------------------------------------
+// March along the curve where this surface and b intersect, from start, and
+// stop at the first of ends that it reaches (other than start itself). From
+// a point of tangency (fromTangent), the first step goes in direction
+// startv, the direction the curve leaves in, and the march keeps going the
+// same way. Otherwise startv is the inward normal of the trim edge the start
+// is on, and the march goes the more inward way along the curve. The points
+// along the way, from start to the end reached, are added to pts, and the
+// end reached is tagged. Returns false if no end was reached within the
+// limit on the number of steps.
+//-----------------------------------------------------------------------------
+bool SSurface::MarchIntersection(SSurface *b, Vector start, Vector startv,
+                                 bool fromTangent, List<MarchPoint> *ends,
+                                 List<SCurvePt> *pts)
+{
+    Vector origin = start;
+    bool reached = false;
+
+    // Our chord tolerance is whatever the user specified
+    double maxtol = SS.ChordTolMm();
+    int maxsteps = max(300, SS.GetMaxSegments()*3);
+
+    // The curve starts at our starting point.
+    SCurvePt padd = {};
+    padd.vertex = true;
+    padd.p = start;
+    pts->Add(&padd);
+
+    Point2d pa, pb;
+    Vector np, npc = {}, prevDir = startv;
+    bool fwd = false;
+    // Better to start with a too-small step, so that we don't miss
+    // features of the curve entirely.
+    double tol, step = maxtol;
+    int a;
+    for(a = 0; a < maxsteps; a++) {
+        ClosestPointTo(start, &pa);
+        b->ClosestPointTo(start, &pb);
+
+        Vector na =    NormalAt(pa).WithMagnitude(1),
+               nb = b->NormalAt(pb).WithMagnitude(1);
+
+        Vector dp;
+        if(fromTangent) {
+            // From a point of tangency, take the first step in the
+            // direction the curve leaves in; after that, keep going
+            // the same way.
+            if(a == 0) {
+                dp = startv;
+            } else {
+                dp = nb.Cross(na).WithMagnitude(1.0);
+                if(dp.Dot(prevDir) < 0) dp = dp.ScaledBy(-1.0);
+            }
+        } else {
+            if(a == 0) {
+                dp = nb.Cross(na);
+                if(dp.Dot(startv) < 0) {
+                    // We want to march in the more inward direction.
+                    fwd = true;
+                } else {
+                    fwd = false;
+                }
+            }
+            dp = nb.Cross(na).WithMagnitude(1.0);
+            if(!fwd) dp = dp.ScaledBy(-1.0);
+        }
+        int i;
+        for(i = 0; i < 20; i++) {
+            np = start.Plus(dp.ScaledBy(step));
+            npc = ClosestPointOnThisAndSurface(b, np);
+            tol = (npc.Minus(np)).Magnitude();
+
+            if(tol > maxtol*0.8) {
+                step *= 0.90;
+            } else {
+                step /= 0.90;
+            }
+
+            if((tol < maxtol) && (tol > maxtol/2)) {
+                // If we meet the chord tolerance test, and we're
+                // not too fine, then we break out.
+                break;
+            }
+        }
+
+        // Stop at the first point we reach, other than the one we
+        // started from; from a point of tangency, the other curves
+        // that leave it start there too.
+        MarchPoint *hit = NULL;
+        for(MarchPoint &mp : *ends) {
+            if(mp.p.Equals(origin)) continue;
+            if((mp.p).OnLineSegment(start, npc, 2*SS.ChordTolMm())) {
+                // It must be ahead of us, not off to the side; near a
+                // point of tangency the end of another curve can be
+                // much closer than the chord tolerance.
+                Vector toP = (mp.p).Minus(start);
+                if(toP.Dot(dp) < 0.5*toP.Magnitude()) continue;
+                hit = &mp;
+                break;
+            }
+        }
+        if(hit) {
+            Vector end = hit->p;
+            if(hit->tangent) {
+                // Of the curves that leave this point, we came in
+                // along the one whose direction points back at us.
+                Vector back = start.Minus(end);
+                double best = VERY_NEGATIVE;
+                for(MarchPoint &mp : *ends) {
+                    if(!mp.tangent || !mp.p.Equals(end)) continue;
+                    if(mp.dir.Dot(back) > best) {
+                        best = mp.dir.Dot(back);
+                        hit = &mp;
+                    }
+                }
+            }
+            hit->tag = 1;
+            reached = true;
+            a = maxsteps;
+            npc = end;
+        }
+
+        prevDir = npc.Minus(start);
+        padd.p = npc;
+        padd.vertex = (a == maxsteps);
+        pts->Add(&padd);
+
+        start = npc;
+    }
+
+
+    return reached;
+}
+
 void SSurface::IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
                                 SShell *into)
 {
@@ -158,8 +492,14 @@ void SSurface::IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
 
             double up, vp, ud, vd;
             s->ClosestPointTo(p, &up, &vp);
-            ud = (dl.Dot(tu)) / tu.MagSquared();
-            vd = (dl.Dot(tv)) / tv.MagSquared();
+
+            // Project onto the dual basis to get the steps in u and v, even
+            // when tu and tv aren't perpendicular. Both vectors share the
+            // denominator |tu x tv|^2.
+            Vector n = tu.Cross(tv);
+            double n2 = n.MagSquared();
+            ud = dl.Dot(tv.Cross(n)) / n2;
+            vd = dl.Dot(n.Cross(tu)) / n2;
 
             // so u = up + t*ud
             //    v = vp + t*vd
@@ -391,6 +731,25 @@ void SSurface::IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
                     foundExact = true;
                 }
             }
+            // A trim curve of the plane may lie on the curved surface too, as
+            // where a flat face of a revolved tool meets a cone or cylinder.
+            // That curve may run past the edge of this patch of the curved
+            // surface, as across the seam of a lathe; then only the part of
+            // it on this patch is the intersection.
+            SShell *shplane = (splane == this) ? agnstA : agnstB;
+            for(SCurve &sc : shplane->curve) {
+                if(sc.source == SCurve::Source::INTERSECTION) continue;
+                if(!sc.isExact) continue;
+                if((sc.surfA != splane->h) && (sc.surfB != splane->h)) continue;
+                std::vector<SBezier> parts;
+                sext->PartsOfCurveOn(&sc.exact, &parts);
+                for(SBezier &part : parts) {
+                    // Each piece follows the pwl of this curve's copy in the
+                    // result, so the surfaces that meet along it agree.
+                    AddExactIntersectionCurve(&part, b, agnstA, agnstB, into, sc.newH);
+                    foundExact = true;
+                }
+            }
             // if we found at lest one of these we don't want to do the numerical
             // intersection as well. Sometimes it will also find the same curve but
             // with different PWLs and the polygon will fail to assemble.
@@ -415,14 +774,35 @@ void SSurface::IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
             for(se = el.l.First(); se; se = el.l.NextAfter(se)) {
                 List<SInter> lsi = {};
 
+                // Include tangent points. The intersection curve can end
+                // where the surfaces are tangent, e.g. where two fillets of
+                // the same radius meet on the face they both blend into, and
+                // the march needs that point to end on. The numerical
+                // intersection reports such points anyway; the closed-form
+                // one for cylinders drops them unless asked.
                 srfB->AllPointsIntersecting(se->a, se->b, &lsi,
-                    /*asSegment=*/true, /*trimmed=*/true, /*inclTangent=*/false);
-                if(lsi.IsEmpty())
-                    continue;
-
+                    /*asSegment=*/true, /*trimmed=*/true, /*inclTangent=*/true);
                 // Find the other surface that this curve trims.
                 hSCurve hsc = { (uint32_t)se->auxA };
                 SCurve *sc = shA->curve.FindById(hsc);
+
+                // AllPointsIntersecting skips hits at the ends of the segment,
+                // so an intersection that falls exactly on a vertex of our
+                // trim curves would be missed, e.g. where the end of an
+                // extrusion lies on a face of the other shell (issue #1755).
+                if(EdgeVertexOnSurface(srfB, se->a, sc, se->b.Minus(se->a))) {
+                    SInter si = {};
+                    si.p = se->a;
+                    lsi.Add(&si);
+                }
+                if(EdgeVertexOnSurface(srfB, se->b, sc, se->b.Minus(se->a))) {
+                    SInter si = {};
+                    si.p = se->b;
+                    lsi.Add(&si);
+                }
+                if(lsi.IsEmpty())
+                    continue;
+
                 hSSurface hother = (sc->surfA == srfA->h) ?
                                                     sc->surfB : sc->surfA;
                 SSurface *other = shA->surface.FindById(hother);
@@ -457,90 +837,39 @@ void SSurface::IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
             el.Clear();
         }
 
-        while(spl.l.n >= 2) {
+        // Where the surfaces are tangent, a point turns into one place to
+        // start for each direction in which a curve leaves it; or into none,
+        // if the surfaces only touch there.
+        List<MarchPoint> mpl = {};
+        for(SPoint &sp : spl.l) {
+            Vector rays[4];
+            int nr = TangentRays(this, b, sp.p, rays, &spl);
+            if(nr < 0) {
+                MarchPoint mp = { 0, sp.p, sp.auxv, /*tangent=*/false };
+                mpl.Add(&mp);
+            }
+            for(int i = 0; i < nr; i++) {
+                MarchPoint mp = { 0, sp.p, rays[i], /*tangent=*/true };
+                mpl.Add(&mp);
+            }
+        }
+
+        while(mpl.n >= 2) {
             SCurve sc = {};
             sc.surfA = h;
             sc.surfB = b->h;
             sc.isExact = false;
             sc.source = SCurve::Source::INTERSECTION;
 
-            Vector start  = spl.l[0].p,
-                   startv = spl.l[0].auxv;
-            spl.l.ClearTags();
-            spl.l[0].tag = 1;
-            spl.l.RemoveTagged();
+            Vector start  = mpl[0].p,
+                   startv = mpl[0].dir;
+            bool fromTangent = mpl[0].tangent;
+            mpl.ClearTags();
+            mpl[0].tag = 1;
+            mpl.RemoveTagged();
 
-            // Our chord tolerance is whatever the user specified
-            double maxtol = SS.ChordTolMm();
-            int maxsteps = max(300, SS.GetMaxSegments()*3);
-
-            // The curve starts at our starting point.
-            SCurvePt padd = {};
-            padd.vertex = true;
-            padd.p = start;
-            sc.pts.Add(&padd);
-
-            Point2d pa, pb;
-            Vector np, npc = {};
-            bool fwd = false;
-            // Better to start with a too-small step, so that we don't miss
-            // features of the curve entirely.
-            double tol, step = maxtol;
-            for(a = 0; a < maxsteps; a++) {
-                ClosestPointTo(start, &pa);
-                b->ClosestPointTo(start, &pb);
-
-                Vector na =    NormalAt(pa).WithMagnitude(1),
-                       nb = b->NormalAt(pb).WithMagnitude(1);
-
-                if(a == 0) {
-                    Vector dp = nb.Cross(na);
-                    if(dp.Dot(startv) < 0) {
-                        // We want to march in the more inward direction.
-                        fwd = true;
-                    } else {
-                        fwd = false;
-                    }
-                }
-
-                Vector dp = nb.Cross(na).WithMagnitude(1.0);
-                if(!fwd) dp = dp.ScaledBy(-1.0);
-                int i;
-                for(i = 0; i < 20; i++) {
-                    np = start.Plus(dp.ScaledBy(step));
-                    npc = ClosestPointOnThisAndSurface(b, np);
-                    tol = (npc.Minus(np)).Magnitude();
-
-                    if(tol > maxtol*0.8) {
-                        step *= 0.90;
-                    } else {
-                        step /= 0.90;
-                    }
-
-                    if((tol < maxtol) && (tol > maxtol/2)) {
-                        // If we meet the chord tolerance test, and we're
-                        // not too fine, then we break out.
-                        break;
-                    }
-                }
-
-                SPoint *sp;
-                for(sp = spl.l.First(); sp; sp = spl.l.NextAfter(sp)) {
-                    if((sp->p).OnLineSegment(start, npc, 2*SS.ChordTolMm())) {
-                        sp->tag = 1;
-                        a = maxsteps;
-                        npc = sp->p;
-                    }
-                }
-
-                padd.p = npc;
-                padd.vertex = (a == maxsteps);
-                sc.pts.Add(&padd);
-
-                start = npc;
-            }
-
-            spl.l.RemoveTagged();
+            MarchIntersection(b, start, startv, fromTangent, &mpl, &sc.pts);
+            mpl.RemoveTagged();
 
             // And now we split and insert the curve
             SCurve split = sc.MakeCopySplitAgainst(agnstA, agnstB, this, b);
@@ -550,6 +879,7 @@ void SSurface::IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
                 into->curve.AddAndAssignId(&split);
             }
         }
+        mpl.Clear();
         spl.Clear();
     }
 }
@@ -604,6 +934,87 @@ bool SSurface::ContainsPlaneCurve(SCurve *sc) const {
         if(fabs(n.Dot(sc->exact.ctrl[i]) - d) > LENGTH_EPS) return false;
     }
     return true;
+}
+
+//-----------------------------------------------------------------------------
+// Is the point p on this patch, within its range of u and v, to within tol?
+//-----------------------------------------------------------------------------
+bool SSurface::PointOnPatch(Vector p, double tol) {
+    double u, v;
+    ClosestPointTo(p, &u, &v, /*mustConverge=*/false);
+    if(u < -tol || u > 1 + tol ||
+       v < -tol || v > 1 + tol)
+    {
+        return false;
+    }
+    return PointAt(u, v).Equals(p, tol);
+}
+
+//-----------------------------------------------------------------------------
+// Find where the part of the curve sb on this patch ends, between the
+// parameter ton, where the curve is on the patch, and toff, where it is not.
+// Each step halves the interval, so 40 steps find the end to within 2^-40 of
+// the curve's parameter range. A tolerance much finer than LENGTH_EPS stops
+// it at the patch's edge, not up to LENGTH_EPS past it, so that where the
+// curve crosses from one patch to the next the two ends are the same point.
+//-----------------------------------------------------------------------------
+double SSurface::EndOfCurveOnPatch(const SBezier *sb, double ton, double toff) {
+    for(int i = 0; i < 40; i++) {
+        double tm = (ton + toff) / 2;
+        if(PointOnPatch(sb->PointAt(tm), LENGTH_EPS / 1000)) {
+            ton = tm;
+        } else {
+            toff = tm;
+        }
+    }
+    return ton;
+}
+
+//-----------------------------------------------------------------------------
+// The pieces of the curve sb that lie on this patch, added to parts. The
+// curve is checked at n + 1 evenly spaced points; each run of points on the
+// patch is one piece, whose ends are then found by bisection. A piece, or a
+// gap between two pieces, shorter than 1/n of the curve can be missed.
+//-----------------------------------------------------------------------------
+void SSurface::PartsOfCurveOn(const SBezier *sb, std::vector<SBezier> *parts) {
+    const int n = 32;
+    bool on[n + 1];
+    for(int i = 0; i <= n; i++) {
+        on[i] = PointOnPatch(sb->PointAt((double)i / n));
+    }
+
+    int i = 0;
+    while(i <= n) {
+        if(!on[i]) {
+            i++;
+            continue;
+        }
+        int first = i;
+        while(i <= n && on[i]) i++;
+        int last = i - 1;
+        // On the patch at only one point: the curve just touches it, as where
+        // it ends at the patch's edge.
+        if(first == last) continue;
+
+        double t0 = 0, t1 = 1;
+        if(first > 0) {
+            t0 = EndOfCurveOnPatch(sb, (double)first / n, (double)(first - 1) / n);
+        }
+        if(last < n) {
+            t1 = EndOfCurveOnPatch(sb, (double)last / n, (double)(last + 1) / n);
+        }
+
+        SBezier part = *sb, bef, aft;
+        if(t1 < 1) {
+            part.SplitAt(t1, &bef, &aft);
+            part = bef;
+        }
+        if(t0 > 0) {
+            part.SplitAt(t0 / t1, &bef, &aft);
+            part = aft;
+        }
+        if(!(part.Start()).Equals(part.Finish())) parts->push_back(part);
+    }
 }
 
 //-----------------------------------------------------------------------------

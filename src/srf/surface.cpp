@@ -72,10 +72,23 @@ SSurface SSurface::FromRevolutionOf(SBezier *sb, Vector pt, Vector axis, double 
                                     double distf) { // s is start, f is finish
     SSurface ret = {};
     ret.degm = sb->deg;
-    ret.degn = 2;
+    // A helical sweep gets cubic rows so its height can follow the angle
+    // closely. A plain revolution stays quadratic: its rows are exact arcs.
+    ret.degn = (dists == distf) ? 2 : 3;
 
     double dtheta = fabs(WRAP_SYMMETRIC(thetaf - thetas, 2*PI));
     double w      = cos(dtheta / 2);
+    double wc     = (1 + 2*w) / 3;
+    // Elevating puts the inner points at dz * w / (1 + 2w) from their ends,
+    // measured along the axis, where dz = distf - dists. Moving them to
+    //     (dz / dtheta) * 2 sin(dtheta/2) / (1 + 2w)
+    // makes the slope at each end match the helix. That cuts the axial
+    // error about 40 times for a 90 degree section, and more for smaller
+    // ones (about 200 times at 40 degrees).
+    // Here axial is that offset divided by dz, computed directly.
+    // sin(a)/a tends to one, including the straight-extrusion case.
+    double halfAngle = dtheta / 2;
+    double axial = (halfAngle == 0 ? 1 : sin(halfAngle)/halfAngle) / (1 + 2*w);
 
     // Revolve the curve about the z axis
     int i;
@@ -91,21 +104,33 @@ SSurface SSurface::FromRevolutionOf(SBezier *sb, Vector pt, Vector axis, double 
         Vector c   = ps.ClosestPointOnLine(pt, axis);
         Vector ct  = mid.Minus(c).ScaledBy(1 / (w * w)).Plus(c);
 
-        // not sure this is needed
-        if(ps.Equals(pf)) {
+        // Keep the existing handling of degenerate ordinary revolutions.
+        // A small helical sweep can have nearby ends without lying on the axis.
+        if(ret.degn == 2 && ps.Equals(pf)) {
             ps = c;
             ct = c;
             pf = c;
         }
-        // moving along the axis can create hilical surfaces (or straight extrusion if
+        // moving along the axis can create helical surfaces (or straight extrusion if
         // thetas==thetaf)
         ret.ctrl[i][0] = ps.Plus(axis.ScaledBy(dists));
-        ret.ctrl[i][1] = ct.Plus(axis.ScaledBy((dists + distf) / 2));
-        ret.ctrl[i][2] = pf.Plus(axis.ScaledBy(distf));
-
         ret.weight[i][0] = sb->weight[i];
-        ret.weight[i][1] = sb->weight[i] * w;
-        ret.weight[i][2] = sb->weight[i];
+        if(ret.degn == 2) {
+            ret.ctrl[i][1] = ct.Plus(axis.ScaledBy((dists + distf) / 2));
+            ret.ctrl[i][2] = pf.Plus(axis.ScaledBy(distf));
+            ret.weight[i][1] = sb->weight[i] * w;
+            ret.weight[i][2] = sb->weight[i];
+        } else {
+            // Elevate the circular arc in homogeneous coordinates, preserving
+            // its exact radial geometry, then set the two axial coordinates.
+            Vector c1 = ps.Plus(ct.ScaledBy(2*w)).ScaledBy(1 / (1 + 2*w));
+            Vector c2 = pf.Plus(ct.ScaledBy(2*w)).ScaledBy(1 / (1 + 2*w));
+            ret.ctrl[i][1] = c1.Plus(axis.ScaledBy(dists + axial*(distf - dists)));
+            ret.ctrl[i][2] = c2.Plus(axis.ScaledBy(distf - axial*(distf - dists)));
+            ret.ctrl[i][3] = pf.Plus(axis.ScaledBy(distf));
+            ret.weight[i][1] = ret.weight[i][2] = sb->weight[i] * wc;
+            ret.weight[i][3] = sb->weight[i];
+        }
     }
 
     return ret;
@@ -411,6 +436,80 @@ void SSurface::MakeSectionEdgesInto(SShell *shell, SEdgeList *sel, SBezierList *
     }
 }
 
+// A point of a contour, by its index, for sorting the points by x.
+class ContourPointByX {
+public:
+    double x;
+    int    i;
+};
+
+static bool ContourPointLessX(const ContourPointByX &a, const ContourPointByX &b) {
+    return a.x < b.x;
+}
+
+//-----------------------------------------------------------------------------
+// Find two visits i < j to the same vertex in a contour, with at least three
+// edges between them and three around the rest of the contour; anything less
+// is a repeated point or an edge that doubles back, not a piece of the
+// surface. Points that are Equals() are within LENGTH_EPS in x, so sort by x
+// and compare only those; that keeps this O(n log n) for a contour of n
+// points, since almost none have a repeated vertex.
+//-----------------------------------------------------------------------------
+static bool FindRepeatedVertex(const SContour *sc, int *pi, int *pj) {
+    // The last point is the first one again, closing the contour.
+    int n = sc->l.n - 1;
+    if(n < 6) return false;
+
+    std::vector<ContourPointByX> byX(n);
+    for(int k = 0; k < n; k++) {
+        byX[k].x = sc->l[k].p.x;
+        byX[k].i = k;
+    }
+    std::sort(byX.begin(), byX.end(), ContourPointLessX);
+
+    for(int a = 0; a < n; a++) {
+        for(int b = a + 1; b < n && byX[b].x - byX[a].x <= LENGTH_EPS; b++) {
+            int i = min(byX[a].i, byX[b].i),
+                j = max(byX[a].i, byX[b].i);
+            if(!(sc->l[i].p).Equals(sc->l[j].p)) continue;
+            if(j - i < 3 || n - (j - i) < 3) continue;
+            *pi = i;
+            *pj = j;
+            return true;
+        }
+    }
+    return false;
+}
+
+//-----------------------------------------------------------------------------
+// A trimmed surface can be in pieces that touch only at a vertex, e.g. where
+// a notch cut into a face reaches its opposite edge exactly at a point. The
+// edges of both pieces meet at that vertex, and assembling them may go around
+// both pieces in one contour that passes through the vertex twice, which
+// can't be triangulated. Whichever way the assembly went at that vertex, the
+// points between the two visits are the boundary of one piece, and the rest
+// the boundary of the other; so split the contour there.
+//-----------------------------------------------------------------------------
+static void SplitContoursAtRepeatedVertices(SPolygon *poly) {
+    for(int c = 0; c < poly->l.n; c++) {
+        int i, j;
+        while(FindRepeatedVertex(&(poly->l[c]), &i, &j)) {
+            SContour *sc = &(poly->l[c]);
+            SContour loop = {};
+            for(int k = i; k <= j; k++) {
+                loop.AddPoint(sc->l[k].p);
+            }
+            sc->l.ClearTags();
+            for(int k = i + 1; k <= j; k++) {
+                sc->l[k].tag = 1;
+            }
+            sc->l.RemoveTagged();
+            // This may move the contours in memory, so sc is no good after it.
+            poly->l.Add(&loop);
+        }
+    }
+}
+
 void SSurface::TriangulateInto(SShell *shell, SMesh *sm) {
     SEdgeList el = {};
 
@@ -418,6 +517,7 @@ void SSurface::TriangulateInto(SShell *shell, SMesh *sm) {
 
     SPolygon poly = {};
     if(el.AssemblePolygon(&poly, NULL, /*keepDir=*/true)) {
+        SplitContoursAtRepeatedVertices(&poly);
         int i, start = sm->l.n;
         if(degm == 1 && degn == 1) {
             // A surface with curvature along one direction only; so

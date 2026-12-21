@@ -297,18 +297,22 @@ void SSurface::AllPointsIntersecting(Vector a, Vector b,
 
         Point2d ip[2];
         int ip_n = 0;
-        if(fabs(fabs(ap.y) - radius) < LENGTH_EPS) {
+        // A line within LENGTH_EPS of the radius may still cross the circle
+        // at two points much farther apart than that, since the half-chord is
+        // sqrt(2*radius*(radius - distance)); e.g. 0.01 mm apart for a radius
+        // of 50 mm. So decide on the half-chord, not on the distance.
+        double xint = (fabs(ap.y) < radius) ? sqrt(radius*radius - ap.y*ap.y) : 0;
+        if(xint > LENGTH_EPS) {
+            // two intersections
+            ip[0] = Point2d::From(-xint, ap.y);
+            ip[1] = Point2d::From( xint, ap.y);
+            ip_n = 2;
+        } else if(fabs(fabs(ap.y) - radius) < LENGTH_EPS) {
             // tangent
             if(inclTangent) {
                 ip[0] = Point2d::From(0, ap.y);
                 ip_n = 1;
             }
-        } else if(fabs(ap.y) < radius) {
-            // two intersections
-            double xint = sqrt(radius*radius - ap.y*ap.y);
-            ip[0] = Point2d::From(-xint, ap.y);
-            ip[1] = Point2d::From( xint, ap.y);
-            ip_n = 2;
         }
         int i;
         for(i = 0; i < ip_n; i++) {
@@ -460,10 +464,37 @@ static double ProbeTangentFace(SSurface *srf, Vector p, Vector inter_edge_n,
     return dev;
 }
 
+//-----------------------------------------------------------------------------
+// Our edge at p is on srf, to within LENGTH_EPS, and c is the class of the
+// region of edgeSrf on one side of it, a little way along edge_n, from the
+// direction of edge_n relative to srf's normal. That assumes that p is on srf
+// exactly, and that neither surface curves much. Near where the surfaces are
+// tangent, p may be inside or outside srf by nearly LENGTH_EPS, more than the
+// direction of edge_n moves it, or edgeSrf may curve away from srf, so the
+// region could be on the other side of srf, or not coincident with it; and
+// the two surfaces sharing our edge could then disagree about it. So measure
+// where the region actually is: the signed distance of edgeSrf's point there
+// from srf, along srf's outward normal. That's well resolved far below
+// LENGTH_EPS; only if it's below RATPOLY_EPS too, the tolerance to which we
+// refine points onto surfaces, do we keep c.
+//-----------------------------------------------------------------------------
+static SShell::Class MeasureRegion(SShell::Class c, SSurface *srf,
+                                   SSurface *edgeSrf, Vector p, Vector edge_n)
+{
+    Point2d quv, suv;
+    edgeSrf->ClosestPointTo(p.Plus(edge_n), &quv, /*mustConverge=*/false);
+    Vector q = edgeSrf->PointAt(quv);
+    srf->ClosestPointTo(q, &suv, /*mustConverge=*/false);
+    double d = (q.Minus(srf->PointAt(suv))).Dot(srf->NormalAt(suv).WithMagnitude(1));
+    if(fabs(d) < LENGTH_EPS/100) return c;
+    return (d > 0) ? SShell::Class::SURF_OUTSIDE : SShell::Class::SURF_INSIDE;
+}
+
 bool SShell::ClassifyEdge(Class *indir, Class *outdir,
                           Vector ea, Vector eb,
                           Vector p,
-                          Vector edge_n_in, Vector edge_n_out, Vector surf_n)
+                          Vector edge_n_in, Vector edge_n_out, Vector surf_n,
+                          SSurface *edgeSrf)
 {
     List<SInter> l = {};
 
@@ -477,9 +508,14 @@ bool SShell::ClassifyEdge(Class *indir, Class *outdir,
         SEdgeList *sel = &(srf.edges);
         SEdge *se;
         for(se = sel->l.First(); se; se = sel->l.NextAfter(se)) {
+            // Our edge lies along an edge of the shell. Its midpoint might
+            // also lie on an edge of the shell that just crosses it there,
+            // but that's not the same thing, so check the directions too.
+            bool along = p.OnLineSegment(se->a, se->b) &&
+                fabs(((eb.Minus(ea)).DirectionCosineWith((se->b).Minus(se->a)))) > cos(PI/4);
             if((ea.Equals(se->a) && eb.Equals(se->b)) ||
                (eb.Equals(se->a) && ea.Equals(se->b)) ||
-                p.OnLineSegment(se->a, se->b))
+                along)
             {
                 if(edge_inters < 2) {
                     // Edge-on-edge case
@@ -664,9 +700,12 @@ bool SShell::ClassifyEdge(Class *indir, Class *outdir,
             SEdgeList *sel = &(srf.edges);
             SEdge *se;
             for(se = sel->l.First(); se; se = sel->l.NextAfter(se)) {
+                // The same edges as counted above.
+                bool along = p.OnLineSegment(se->a, se->b) &&
+                    fabs(((eb.Minus(ea)).DirectionCosineWith((se->b).Minus(se->a)))) > cos(PI/4);
                 if((ea.Equals(se->a) && eb.Equals(se->b)) ||
                    (eb.Equals(se->a) && ea.Equals(se->b)) ||
-                    p.OnLineSegment(se->a, se->b))
+                    along)
                 {
                     Point2d pm;
                     srf.ClosestPointTo(p, &pm, /*mustConverge=*/false);
@@ -733,6 +772,8 @@ bool SShell::ClassifyEdge(Class *indir, Class *outdir,
 
         *indir  = ClassifyRegion(edge_n_in,  surf_n_in,  surf_n);
         *outdir = ClassifyRegion(edge_n_out, surf_n_out, surf_n);
+        *indir  = MeasureRegion(*indir,  &srf, edgeSrf, p, edge_n_in);
+        *outdir = MeasureRegion(*outdir, &srf, edgeSrf, p, edge_n_out);
         return true;
     }
 

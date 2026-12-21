@@ -260,6 +260,19 @@ public:
     bool        onEdge;         // pinter is on edge of trim poly
 };
 
+// A point where a march along the intersection of two surfaces may start or
+// end. Where the surfaces are tangent, there's one of these for each direction
+// in which a curve leaves the point, since more than one curve can end there.
+class MarchPoint {
+public:
+    int     tag;
+    Vector  p;
+    // The direction a curve leaves in, for a point of tangency; otherwise the
+    // inward normal to the trim edge on which we found the point.
+    Vector  dir;
+    bool    tangent;
+};
+
 // A rational polynomial surface in Bezier form.
 class SSurface {
 public:
@@ -314,8 +327,12 @@ public:
     void TrimFromEdgeList(SEdgeList *el, bool asUv);
     void IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
                           SShell *into);
+    bool MarchIntersection(SSurface *b, Vector start, Vector startv,
+                           bool fromTangent, List<MarchPoint> *ends,
+                           List<SCurvePt> *pts);
     void AddExactIntersectionCurve(SBezier *sb, SSurface *srfB,
-                          SShell *agnstA, SShell *agnstB, SShell *into);
+                          SShell *agnstA, SShell *agnstB, SShell *into,
+                                   hSCurve onCurve = {});
 
     typedef struct {
         int     tag;
@@ -350,11 +367,18 @@ public:
     void TangentsAt(double u, double v, Vector *tu, Vector *tv, bool retry=true) const;
     Vector NormalAt(Point2d puv) const;
     Vector NormalAt(double u, double v) const;
+    void SecondDerivativesAt(double u, double v,
+                             Vector *suu, Vector *suv, Vector *svv) const;
+    void CurvatureFormAt(double u, double v, Vector e1, Vector e2,
+                         double *h11, double *h12, double *h22) const;
     bool LineEntirelyOutsideBbox(Vector a, Vector b, bool asSegment) const;
     void GetAxisAlignedBounding(Vector *ptMax, Vector *ptMin) const;
     bool CoincidentWithPlane(Vector n, double d) const;
     bool CoincidentWith(SSurface *ss, bool sameNormal) const;
     bool ContainsPlaneCurve(SCurve *sc) const;
+    bool PointOnPatch(Vector p, double tol = LENGTH_EPS);
+    double EndOfCurveOnPatch(const SBezier *sb, double ton, double toff);
+    void PartsOfCurveOn(const SBezier *sb, std::vector<SBezier> *parts);
     bool IsExtrusion(SBezier *of, Vector *along) const;
     bool IsCylinder(Vector *axis, Vector *center, double *r,
                         Vector *start, Vector *finish) const;
@@ -430,7 +454,8 @@ public:
     bool ClassifyEdge(Class *indir, Class *outdir,
                       Vector ea, Vector eb,
                       Vector p, Vector edge_n_in,
-                      Vector edge_n_out, Vector surf_n);
+                      Vector edge_n_out, Vector surf_n,
+                      SSurface *edgeSrf);
 
     void MakeFromCopyOf(SShell *a);
     void MakeFromTransformationOf(SShell *a,

@@ -33,6 +33,16 @@ Unreleased
   other than the first is saved as `name.ttc#1`, which older SolveSpace and
   neosolve do not find, and they draw an X in place of the text.
 * The window title says neosolve, not SolveSpace.
+* Boolean and NURBS fixes from SolveSpace after 3.3, picked rather than merged:
+  the sketch refactor that came with them conflicts with the OpenCASCADE code
+  and waits for the next release. Surfaces that meet tangent, trim curves on
+  curved patches, skewed extrusions and helical sweeps now come out whole. In
+  this build they show on native shapes such as a helix; without OpenCASCADE
+  they cover everything.
+* STEP export from the native kernel wrote every face boundary the wrong way
+  round and declared a schema that does not hold its colours. OpenCASCADE based
+  programs fixed it on import, a strict reader would not. Export of an
+  OpenCASCADE model is unchanged.
 
 * A circular edge can be picked for a fillet or a chamfer. Clicking one used to
   report that the selection held no edge, because matching recognised straight

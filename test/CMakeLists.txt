@@ -16,6 +16,8 @@ endif()
 set(testsuite_SOURCES
     harness.cpp
     analysis/contour_area/test.cpp
+    core/curvature/test.cpp
+    core/raycast/test.cpp
     core/expr/test.cpp
     core/faceorientation/test.cpp
     core/locale/test.cpp
@@ -70,11 +72,19 @@ set(testsuite_SOURCES
     request/ttf_text/test.cpp
     request/workplane/test.cpp
     group/boolean_coplanar_union/test.cpp
+    group/boolean_face_split_at_vertex/test.cpp
     group/boolean_knife_edge/test.cpp
+    group/boolean_near_tangent_cylinders/test.cpp
     group/boolean_tangent_crossing/test.cpp
+    group/boolean_coincident_fillet/test.cpp
+    group/boolean_tangent_edge_split/test.cpp
+    group/boolean_tangent_fillets_meet/test.cpp
     group/boolean_tangent_edge/test.cpp
     group/boolean_tangent_fillet/test.cpp
     group/boolean_tangent_spline/test.cpp
+    group/boolean_tangent_hole/test.cpp
+    group/boolean_skewed_extrude/test.cpp
+    group/boolean_trim_across_seam/test.cpp
     group/link/test.cpp
     group/translate_asy/test.cpp
     group/translate_nd/test.cpp
