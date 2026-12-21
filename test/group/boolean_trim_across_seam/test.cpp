@@ -37,7 +37,7 @@ TEST_CASE(normal_watertight_volume) {
     // the volume of the cone, so its facets make a difference of a few
     // percent; allow for that and for the chord tolerance, rather than
     // expecting this mesh exactly.
-    Group *prev = g->PreviousGroup(&SK);
+    Group *prev = g->PreviousGroup();
     prev->GenerateDisplayItems();
     double removed = prev->displayMesh.CalculateVolume() - m->CalculateVolume();
     CHECK_TRUE(fabs(removed/610.4 - 1) < 0.1);
