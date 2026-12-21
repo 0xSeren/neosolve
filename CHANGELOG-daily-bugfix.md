@@ -28,7 +28,8 @@ Unreleased
 ----------
 
 * Based on SolveSpace 3.3. The upstream fixes that used to be picked one by one
-  are merged now, and later upstream changes come in the same way. New from
+  are merged now. Later upstream changes come in by merge where they can, and
+  are picked where a merge would drag in work that is not ready. New from
   3.3: every face of a `.ttc` font collection is listed and can be used. A face
   other than the first is saved as `name.ttc#1`, which older SolveSpace and
   neosolve do not find, and they draw an X in place of the text.
@@ -43,6 +44,10 @@ Unreleased
   round and declared a schema that does not hold its colours. OpenCASCADE based
   programs fixed it on import, a strict reader would not. Export of an
   OpenCASCADE model is unchanged.
+* The test suite fails 1 check instead of 15. The saved files were compared
+  with the tessellation an OpenCASCADE group saves for linking, and four
+  reference images had been captured without labels and edges that are drawn
+  now. The one left is a real bug, see `Known limits`.
 
 * A circular edge can be picked for a fillet or a chamfer. Clicking one used to
   report that the selection held no edge, because matching recognised straight
@@ -197,10 +202,11 @@ Known limits
 * **A linked part does not combine with a body built here.** Difference does not
   cut and the linked part is not drawn at all; union draws both, which looks like
   it worked, but they are two overlapping bodies rather than one. Assemble is the
-  mode that behaves as intended. None of them deletes your model any more, which
-  is what they used to do. **The way round it is to export the part to STEP and
-  Import it instead of linking**: an imported solid is real geometry and union,
-  difference and intersection all work against it. You give up the live link.
+  mode that behaves as intended for a linked part. None of them deletes your
+  model any more, which is what they used to do. **The way round it is to export
+  the part to STEP and Import it instead of linking**: an imported solid is real
+  geometry and union, difference and intersection all work against it. You give
+  up the live link.
 * **Loft takes two profiles only**, pairs contours by nearest centre, has no
   ruled option and cannot loft to a point.
 * **Filleting every edge is all or nothing**, and the default 1 mm ignores the
@@ -220,4 +226,10 @@ Known limits
   now.** The solver change taken for SolveSpace #1247 helps more sketches than
   it hurts, but the one from their #1105 no longer goes from 35 degrees to 20
   or 5. Upstream SolveSpace behaves the same.
-* **The test suite fails 15 checks**, eleven of them one cause. See issue #13.
+* **Assemble fuses OpenCASCADE bodies into one.** An extrude, lathe or revolve
+  set to assemble, and a step and repeat of one, is merged as a union, so bodies
+  that should stay apart become one solid and the overlap between them is not
+  shown. A STEP export then holds one body instead of several.
+* **The test suite fails 1 check**, the assemble bug above. Built without
+  OpenCASCADE it fails 14, because the reference files hold OpenCASCADE faces.
+  See issue #13.
